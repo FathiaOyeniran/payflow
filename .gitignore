@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-api/
+dist-web/
+.tmp/
+*.log
+.env
+.DS_Store

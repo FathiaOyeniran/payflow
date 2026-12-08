@@ -1,0 +1,751 @@
+// Scheduled Payments Platform - PostgreSQL schema
+// Money is stored as BIGINT minor units (kobo). Never use floats for money.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  PAYER
+  PAYEE
+  APPROVER
+  ADMIN
+}
+
+enum AccountType {
+  INDIVIDUAL
+  BUSINESS
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum BusinessRole {
+  OWNER
+  APPROVER
+  MEMBER
+}
+
+enum Category {
+  RENT
+  SALARY
+  SCHOOL_FEES
+  BILLS
+  SUPPLIERS
+  FAMILY
+  SUBSCRIPTIONS
+  LOAN
+  OTHER
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  FAILED
+}
+
+enum Frequency {
+  ONE_TIME
+  DAILY
+  WEEKLY
+  MONTHLY
+  LAST_FRIDAY
+  CUSTOM
+}
+
+enum ScheduleStatus {
+  ACTIVE
+  PAUSED
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum OccurrenceStatus {
+  PENDING
+  CLAIMED
+  PROCESSING
+  SUCCESS
+  FAILED
+  PERMANENT_FAILED
+  CANCELLED
+  SKIPPED
+}
+
+enum PaymentType {
+  FUNDING
+  WALLET_TRANSFER
+  BANK_TRANSFER
+  REFUND
+  FEE
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCESS
+  FAILED
+  PERMANENT_FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentChannel {
+  INTERNAL
+  MOCK
+  PAYSTACK
+  FLUTTERWAVE
+}
+
+enum InstallmentStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum BulkStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  INCOME
+  EXPENSE
+  EQUITY
+}
+
+enum EntryDirection {
+  DEBIT
+  CREDIT
+}
+
+enum LedgerTransactionType {
+  WALLET_FUNDING
+  RESERVATION
+  RELEASE_RESERVATION
+  INTERNAL_TRANSFER
+  EXTERNAL_TRANSFER
+  FEE
+  REFUND
+  REVERSAL
+  ADJUSTMENT
+}
+
+enum Provider {
+  MOCK
+  PAYSTACK
+  FLUTTERWAVE
+}
+
+enum NotificationType {
+  WALLET_FUNDED
+  PAYMENT_SCHEDULED
+  PAYMENT_UPCOMING
+  PAYMENT_SUCCESS
+  PAYMENT_FAILED
+  PAYMENT_RETRIED
+  PAYMENT_CANCELLED
+  INSTALLMENT_COMPLETED
+  BULK_APPROVAL_REQUIRED
+  BULK_APPROVED
+  BULK_REJECTED
+  BENEFICIARY_CHANGED
+  TOP_UP_REMINDER
+  SECURITY_ALERT
+  SYSTEM
+}
+
+enum ReconciliationIssue {
+  MISSING_PROVIDER_CONFIRMATION
+  INTERNAL_SUCCESS_PROVIDER_FAILED
+  PROVIDER_SUCCESS_INTERNAL_MISSING
+  DUPLICATE_EVENT
+  AMOUNT_MISMATCH
+  UNBALANCED_LEDGER
+  MISSING_LEDGER
+}
+
+enum IssueStatus {
+  OPEN
+  RESOLVED
+  FALSE_POSITIVE
+}
+
+enum TokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model User {
+  id                    String            @id @default(uuid())
+  email                 String            @unique
+  phone                 String            @unique
+  fullName              String
+  passwordHash          String
+  pinHash               String?
+  role                  Role              @default(PAYER)
+  accountType           AccountType       @default(INDIVIDUAL)
+  status                UserStatus        @default(PENDING_VERIFICATION)
+  emailVerifiedAt       DateTime?
+  notificationPreferences Json             @default("{}")
+  failedLoginAttempts   Int               @default(0)
+  lockedUntil           DateTime?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  wallet                Wallet?
+  beneficiaries         Beneficiary[]
+  schedules             PaymentSchedule[]
+  paymentsSent          Payment[]          @relation("PayerPayments")
+  paymentsReceived      Payment[]          @relation("PayeePayments")
+  installmentsPaid      InstallmentPlan[]  @relation("PayerInstallments")
+  installmentsExpected  InstallmentPlan[]  @relation("PayeeInstallments")
+  bulkBatchesCreated    BulkPaymentBatch[] @relation("BatchCreator")
+  approvals             Approval[]
+  notifications         Notification[]
+  auditLogs             AuditLog[]
+  ownedBusinesses       Business[]         @relation("BusinessOwner")
+  businessMemberships   BusinessMember[]
+  tokens                UserToken[]
+  limits                TransactionLimit[]
+  ledgerAccounts        LedgerAccount[]
+  providerTransactions  ProviderTransaction[]
+
+  @@index([role, status])
+  @@index([createdAt])
+}
+
+model Business {
+  id        String           @id @default(uuid())
+  name      String
+  ownerId   String
+  owner     User             @relation("BusinessOwner", fields: [ownerId], references: [id])
+  members   BusinessMember[]
+  batches   BulkPaymentBatch[]
+  schedules PaymentSchedule[]
+  wallets   Wallet[]
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+}
+
+model BusinessMember {
+  id         String       @id @default(uuid())
+  businessId String
+  userId     String
+  role       BusinessRole @default(MEMBER)
+  business   Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime     @default(now())
+
+  @@unique([businessId, userId])
+  @@index([userId])
+}
+
+model UserToken {
+  id        String    @id @default(uuid())
+  userId    String
+  type      TokenType
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model Wallet {
+  id               String          @id @default(uuid())
+  userId            String          @unique
+  businessId        String?
+  currency          String          @default("NGN")
+  availableBalance BigInt          @default(0)
+  reservedBalance  BigInt          @default(0)
+  ledgerVersion     Int             @default(0)
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business          Business?       @relation(fields: [businessId], references: [id])
+  walletAccounts    WalletAccount[]
+  ledgerAccounts    LedgerAccount[]
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([businessId])
+}
+
+model WalletAccount {
+  id            String   @id @default(uuid())
+  walletId      String
+  provider      Provider @default(MOCK)
+  reference     String   @unique
+  accountNumber String?
+  bankCode      String?
+  bankName      String?
+  status        String   @default("ACTIVE")
+  wallet        Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+
+  @@index([walletId])
+}
+
+model BankAccount {
+  id            String       @id @default(uuid())
+  accountName   String
+  accountNumber String
+  bankCode      String
+  bankName      String
+  beneficiaries Beneficiary[]
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@unique([accountNumber, bankCode])
+}
+
+model Beneficiary {
+  id                 String             @id @default(uuid())
+  userId             String
+  name               String
+  category           Category           @default(OTHER)
+  label              String?
+  walletUserId       String?
+  bankAccountId      String?
+  accountNumber      String?
+  bankCode           String?
+  bankName           String?
+  verificationStatus VerificationStatus @default(PENDING)
+  verifiedAt         DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bankAccount        BankAccount?       @relation(fields: [bankAccountId], references: [id])
+  schedules          PaymentSchedule[]
+  installments       InstallmentPlan[]
+  payments           Payment[]
+  bulkItems          BulkPaymentItem[]
+
+  @@index([userId, category])
+  @@index([userId, name])
+}
+
+model PaymentSchedule {
+  id               String         @id @default(uuid())
+  userId           String
+  businessId       String?
+  beneficiaryId    String
+  title            String
+  description      String?
+  category         Category       @default(OTHER)
+  amount           BigInt
+  fee              BigInt         @default(0)
+  currency         String         @default("NGN")
+  frequency        Frequency
+  interval         Int?
+  customDays       String?
+  startDate        DateTime
+  endDate          DateTime?
+  maxOccurrences   Int?
+  timezone         String         @default("Africa/Lagos")
+  status           ScheduleStatus @default(ACTIVE)
+  nextRunAt        DateTime?
+  lastRunAt        DateTime?
+  notifyBeforeHours Int           @default(24)
+  autoRetry        Boolean        @default(true)
+  reserveFunds     Boolean        @default(true)
+  beneficiarySnapshot String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business         Business?      @relation(fields: [businessId], references: [id])
+  beneficiary      Beneficiary    @relation(fields: [beneficiaryId], references: [id])
+  occurrences      ScheduleOccurrence[]
+  payments         Payment[]
+  installments     InstallmentPlan[]
+
+  @@index([userId, status])
+  @@index([nextRunAt, status])
+  @@index([businessId])
+}
+
+model ScheduleOccurrence {
+  id             String           @id @default(uuid())
+  scheduleId     String
+  occurrenceIndex Int
+  scheduledFor   DateTime
+  status         OccurrenceStatus @default(PENDING)
+  idempotencyKey String           @unique
+  attempts       Int              @default(0)
+  maxAttempts    Int              @default(3)
+  nextRetryAt    DateTime?
+  claimedAt      DateTime?
+  claimedBy      String?
+  leaseUntil     DateTime?
+  lastError      String?
+  upcomingNotifiedAt DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  schedule       PaymentSchedule  @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  payment        Payment?
+
+  @@unique([scheduleId, occurrenceIndex])
+  @@unique([scheduleId, scheduledFor])
+  @@index([status, scheduledFor])
+  @@index([status, nextRetryAt])
+}
+
+model Payment {
+  id                 String         @id @default(uuid())
+  reference          String         @unique
+  idempotencyKey     String         @unique
+  payerId            String
+  payeeId            String?
+  beneficiaryId      String?
+  scheduleId         String?
+  occurrenceId       String?        @unique
+  type               PaymentType
+  amount             BigInt
+  fee                BigInt         @default(0)
+  total              BigInt
+  currency           String         @default("NGN")
+  status             PaymentStatus  @default(PENDING)
+  channel            PaymentChannel @default(INTERNAL)
+  direction          String         @default("DEBIT")
+  description        String?
+  category           Category       @default(OTHER)
+  providerReference  String?
+  reservationReference String?
+  idempotencySent    Boolean        @default(false)
+  failureReason      String?
+  retryCount         Int            @default(0)
+  maxRetries         Int            @default(3)
+  nextRetryAt        DateTime?
+  pinVerifiedAt      DateTime?
+  metadata           String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  completedAt        DateTime?
+  payer              User           @relation("PayerPayments", fields: [payerId], references: [id])
+  payee              User?          @relation("PayeePayments", fields: [payeeId], references: [id])
+  beneficiary        Beneficiary?   @relation(fields: [beneficiaryId], references: [id])
+  schedule           PaymentSchedule? @relation(fields: [scheduleId], references: [id])
+  occurrence         ScheduleOccurrence? @relation(fields: [occurrenceId], references: [id])
+  installmentPayment Installment?   @relation("InstallmentPayment")
+  bulkItemPayment    BulkPaymentItem? @relation("BulkItemPayment")
+  ledgerTransactions LedgerTransaction[]
+  providerTransactions ProviderTransaction[]
+  receipts           Receipt[]
+
+  @@index([payerId, createdAt])
+  @@index([payeeId, createdAt])
+  @@index([status, nextRetryAt])
+  @@index([reference])
+}
+
+model InstallmentPlan {
+  id                String            @id @default(uuid())
+  payerId           String
+  payeeId           String
+  beneficiaryId     String
+  scheduleId        String?
+  title             String
+  totalAmount       BigInt
+  installmentAmount BigInt
+  count             Int
+  paidCount         Int               @default(0)
+  frequency         Frequency         @default(MONTHLY)
+  startDate         DateTime
+  endDate           DateTime?
+  status            InstallmentStatus @default(ACTIVE)
+  customAmounts     String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  payer             User              @relation("PayerInstallments", fields: [payerId], references: [id])
+  payee             User              @relation("PayeeInstallments", fields: [payeeId], references: [id])
+  beneficiary       Beneficiary       @relation(fields: [beneficiaryId], references: [id])
+  schedule          PaymentSchedule?  @relation(fields: [scheduleId], references: [id])
+  installments      Installment[]
+
+  @@index([payerId, status])
+  @@index([payeeId, status])
+}
+
+model Installment {
+  id        String            @id @default(uuid())
+  planId    String
+  index     Int
+  amount    BigInt
+  dueDate   DateTime
+  status    String            @default("PENDING")
+  paymentId String?           @unique
+  scheduleId String?          @unique
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  plan      InstallmentPlan   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  payment   Payment?          @relation("InstallmentPayment", fields: [paymentId], references: [id])
+
+  @@unique([planId, index])
+  @@index([planId, dueDate])
+}
+
+model BulkPaymentBatch {
+  id          String         @id @default(uuid())
+  businessId  String
+  creatorId   String
+  name        String
+  totalAmount BigInt         @default(0)
+  itemCount   Int            @default(0)
+  status      BulkStatus     @default(DRAFT)
+  submittedAt DateTime?
+  approvedAt  DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  business    Business       @relation(fields: [businessId], references: [id])
+  creator     User           @relation("BatchCreator", fields: [creatorId], references: [id])
+  items       BulkPaymentItem[]
+
+  @@index([businessId, status])
+}
+
+model BulkPaymentItem {
+  id            String            @id @default(uuid())
+  batchId       String
+  rowNumber     Int
+  beneficiaryId String?
+  recipientName String
+  accountNumber String?
+  bankCode      String?
+  amount        BigInt
+  currency      String            @default("NGN")
+  description   String?
+  status        String            @default("PENDING")
+  validationError String?
+  paymentId     String?           @unique
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  batch         BulkPaymentBatch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  beneficiary   Beneficiary?      @relation(fields: [beneficiaryId], references: [id])
+  payment       Payment?          @relation("BulkItemPayment", fields: [paymentId], references: [id])
+
+  @@unique([batchId, rowNumber])
+  @@index([batchId, status])
+}
+
+model Approval {
+  id         String   @id @default(uuid())
+  entityType String
+  entityId   String
+  approverId String
+  decision   String
+  note       String?
+  createdAt  DateTime @default(now())
+  approver   User     @relation(fields: [approverId], references: [id])
+
+  @@unique([entityType, entityId, approverId])
+  @@index([entityType, entityId])
+}
+
+model LedgerAccount {
+  id        String            @id @default(uuid())
+  code      String            @unique
+  name      String
+  type      LedgerAccountType
+  walletId  String?
+  userId    String?
+  currency  String            @default("NGN")
+  createdAt DateTime          @default(now())
+  wallet    Wallet?           @relation(fields: [walletId], references: [id])
+  user      User?             @relation(fields: [userId], references: [id])
+  entries   LedgerEntry[]
+
+  @@index([walletId, type])
+}
+
+model LedgerTransaction {
+  id        String               @id @default(uuid())
+  reference String               @unique
+  type      LedgerTransactionType
+  description String?
+  paymentId String?
+  occurredAt DateTime            @default(now())
+  createdAt DateTime             @default(now())
+  payment   Payment?             @relation(fields: [paymentId], references: [id])
+  entries   LedgerEntry[]
+  reversals LedgerTransaction[]  @relation("ReversalChain")
+  reversedTransactionId String?
+  reversedTransaction LedgerTransaction? @relation("ReversalChain", fields: [reversedTransactionId], references: [id])
+
+  @@index([type, occurredAt])
+  @@index([paymentId])
+}
+
+model LedgerEntry {
+  id            String            @id @default(uuid())
+  transactionId String
+  accountId     String
+  direction     EntryDirection
+  amount        BigInt
+  currency      String            @default("NGN")
+  createdAt     DateTime          @default(now())
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  account       LedgerAccount     @relation(fields: [accountId], references: [id])
+
+  @@index([transactionId])
+  @@index([accountId, createdAt])
+}
+
+model ProviderTransaction {
+  id             String    @id @default(uuid())
+  provider       Provider
+  reference      String    @unique
+  providerReference String?
+  idempotencyKey String    @unique
+  status         String
+  amount         BigInt
+  currency       String    @default("NGN")
+  eventType      String?
+  payerId        String?
+  paymentId      String?   @unique
+  raw            Json?
+  settledAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  payer          User?     @relation(fields: [payerId], references: [id])
+  payment        Payment?  @relation(fields: [paymentId], references: [id])
+
+  @@index([provider, status])
+}
+
+model WebhookEvent {
+  id             String    @id @default(uuid())
+  provider       Provider
+  eventId        String
+  eventType      String
+  reference      String?
+  payload        Json
+  signatureValid Boolean   @default(false)
+  processedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@unique([provider, eventId])
+  @@index([provider, createdAt])
+}
+
+model ReconciliationRun {
+  id          String   @id @default(uuid())
+  status      String   @default("RUNNING")
+  summary     Json?
+  startedAt   DateTime @default(now())
+  finishedAt  DateTime?
+  records     ReconciliationRecord[]
+
+  @@index([startedAt])
+}
+
+model ReconciliationRecord {
+  id             String              @id @default(uuid())
+  runId          String
+  issue          ReconciliationIssue
+  severity       String              @default("WARNING")
+  entityType     String?
+  entityId       String?
+  details        Json?
+  status         IssueStatus         @default(OPEN)
+  createdAt      DateTime            @default(now())
+  run            ReconciliationRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, issue])
+  @@index([status, issue])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation(fields: [actorId], references: [id])
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+}
+
+model TransactionLimit {
+  id              String    @id @default(uuid())
+  userId          String
+  perTransaction  BigInt    @default(100000000)
+  dailyLimit      BigInt    @default(500000000)
+  monthlyLimit    BigInt    @default(2000000000)
+  updatedAt       DateTime  @updatedAt
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId])
+}
+
+model Receipt {
+  id         String   @id @default(uuid())
+  paymentId  String
+  reference  String   @unique
+  path       String?
+  payload    Json?
+  createdAt  DateTime @default(now())
+  payment    Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+}
+
+model SimulationState {
+  id             String    @id @default("singleton")
+  simulatedNow   DateTime?
+  offsetMs       BigInt    @default(0)
+  providerDown   Boolean   @default(false)
+  forceInsufficientFunds Boolean @default(false)
+  allowSelfApproval Boolean @default(false)
+  pauseWorker    Boolean   @default(false)
+  updatedAt      DateTime  @updatedAt
+}
+
+model ExecutionLog {
+  id        String   @id @default(uuid())
+  workerId  String?
+  level     String   @default("INFO")
+  message   String
+  context   Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

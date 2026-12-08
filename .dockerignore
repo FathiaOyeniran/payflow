@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-api
+dist-web
+.tmp
+install.log
+*.log
+.DS_Store
+.env
