@@ -44,8 +44,6 @@ Key services:
 
 The **database is the source of truth** for scheduling. A worker polls due occurrences, claims them with an expiring lease, and reclaims stale claims left by crashed processes. BullMQ is optional (`USE_BULLMQ=true`) and never owns correctness.
 
-For the full system design (C4 diagrams, data model, ledger invariants, scheduling/webhook/reconciliation flows, security boundaries, deployment topology and trade-offs), see [`SYSTEM_DESIGN_AND_ARCHITECTURE.md`](SYSTEM_DESIGN_AND_ARCHITECTURE.md).
-
 ## Quick start (local, no Docker)
 
 Requirements: Node.js 22+, npm.

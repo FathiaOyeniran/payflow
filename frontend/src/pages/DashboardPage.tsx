@@ -144,7 +144,7 @@ export function DashboardPage() {
         <div>
           <p className="text-sm font-medium text-slate-500">{formatDate(new Date(), { weekday: 'long' })}</p>
           <h1 className="mt-0.5 text-2xl font-bold tracking-tight text-slate-900">
-            Hello, {user?.fullName?.split(' ')[0] ?? 'there'} 👋
+            Hello, {user?.fullName?.split(' ')[0] ?? 'there'}
           </h1>
           <p className="mt-1 text-sm text-slate-500">Here is what is moving through your wallet and schedule queue.</p>
         </div>
