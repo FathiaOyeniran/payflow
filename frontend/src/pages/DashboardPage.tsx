@@ -29,7 +29,6 @@ import type { Notification, Payment, Schedule, Wallet } from '@/lib/types';
 import { formatDate, formatDateTime, formatMoney, formatMoneyCompact, formatRelative, titleCase } from '@/lib/format';
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardContent,

@@ -448,7 +448,7 @@ export async function cancelSchedule(id: string, userId: string) {
     where: { scheduleId: id, status: { in: ['PENDING', 'SKIPPED'] } },
     data: { status: 'CANCELLED' },
   });
-  const updated = await prisma.paymentSchedule.update({ where: { id }, data: { status: 'CANCELLED', nextRunAt: null } });
+  await prisma.paymentSchedule.update({ where: { id }, data: { status: 'CANCELLED', nextRunAt: null } });
   await notify({ userId, type: 'PAYMENT_CANCELLED', title: 'Schedule cancelled', message: `"${schedule.title}" was cancelled.`, data: { scheduleId: id } });
   return getSchedule(id, userId);
 }

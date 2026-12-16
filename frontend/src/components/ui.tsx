@@ -129,7 +129,7 @@ export function Label({ className, ...props }: React.LabelHTMLAttributes<HTMLLab
   return <label className={cn('label', className)} {...props} />;
 }
 
-export function Field({ label, hint, error, children }: { label?: string; hint?: string; error?: string; children: React.ReactNode }) {
+export function Field({ label, hint, error, children }: { label?: React.ReactNode; hint?: string; error?: string; children: React.ReactNode }) {
   return (
     <div>
       {label ? <Label>{label}</Label> : null}

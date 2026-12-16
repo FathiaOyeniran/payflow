@@ -9,7 +9,6 @@ import {
   cancelSchedule,
   createSchedule,
   getSchedule,
-  listSchedules,
   pauseSchedule,
   resumeSchedule,
   scheduleHistory,

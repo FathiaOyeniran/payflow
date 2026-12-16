@@ -1,4 +1,4 @@
-import type { Category, Payment, PaymentChannel, PaymentType, Provider, ReconciliationIssue } from '@prisma/client';
+import type { Category, Payment, PaymentChannel, Provider, ReconciliationIssue } from '@prisma/client';
 import { prisma } from '../db';
 import { clock } from '../clock';
 import { badRequest, conflict, forbidden, notFound } from '../errors';
@@ -92,7 +92,7 @@ export async function createTransfer(input: TransferInput): Promise<Payment> {
   const fee = feeFor(input.amount, input.fee);
   const total = input.amount + fee;
   await enforceLimits(input.payerId, total);
-  const payerWallet = await getOrCreateWallet(input.payerId);
+  await getOrCreateWallet(input.payerId);
   const channel = input.channel ?? (beneficiary.walletUserId ? 'INTERNAL' : 'MOCK');
   const payeeId = beneficiary.walletUserId ?? input.payeeId ?? null;
   const now = await clock.now();

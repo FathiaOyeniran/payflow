@@ -7,7 +7,7 @@ import { ArrowLeft, Building2, CheckCircle2, CreditCard, Loader2, UserRound } fr
 import { useAuth } from '@/context/AuthContext';
 import { api, errorMessage } from '@/lib/api';
 import type { User } from '@/lib/types';
-import { Button, Field, Input, Select } from '@/components/ui';
+import { Button, Field, Input } from '@/components/ui';
 import { useToast } from '@/components/toast';
 import { cn } from '@/lib/utils';
 

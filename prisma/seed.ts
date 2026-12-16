@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { PrismaClient, type Category, type Frequency } from '@prisma/client';
+import { PrismaClient, type Category } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { DateTime } from 'luxon';
 import { prisma } from '../backend/src/db';
@@ -129,7 +129,7 @@ async function main() {
   });
   const payee = await createUser({ email: 'payee@demo.spp.local', fullName: 'Chidi Balogun', phone: '+2348010000003', role: 'PAYEE' });
   const approver = await createUser({ email: 'approver@demo.spp.local', fullName: 'Ifeoma Nwosu', phone: '+2348010000004', role: 'APPROVER' });
-  const admin = await createUser({ email: 'admin@demo.spp.local', fullName: 'Platform Administrator', phone: '+2348010000005', role: 'ADMIN' });
+  await createUser({ email: 'admin@demo.spp.local', fullName: 'Platform Administrator', phone: '+2348010000005', role: 'ADMIN' });
 
   const business = await prisma.business.create({
     data: {
