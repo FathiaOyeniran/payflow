@@ -6,6 +6,7 @@ import { asyncRoute, created, ok } from '../http';
 import { badRequest, notFound } from '../errors';
 import { requireAuth } from '../auth/middleware';
 import { generateOccurrences } from '../lib/time';
+import { formatMoney, toMinor } from '../lib/money';
 import { createSchedule } from '../scheduling/service';
 
 export const installmentsRouter = Router();
@@ -15,7 +16,7 @@ function splitEvenly(total: bigint, count: number, custom?: bigint[]): bigint[] 
   if (custom) {
     if (custom.length !== count) throw badRequest('Custom amounts must match the installment count');
     const sum = custom.reduce((acc, value) => acc + value, 0n);
-    if (sum !== total) throw badRequest(`Custom installment amounts must total ${total.toString()} kobo`);
+    if (sum !== total) throw badRequest(`Custom installment amounts must total ${formatMoney(total)}`);
     if (custom.some((value) => value <= 0n)) throw badRequest('Installment amounts must be positive');
     return custom;
   }
@@ -33,11 +34,11 @@ installmentsRouter.post(
         beneficiaryId: z.string(),
         title: z.string().min(2).max(150),
         description: z.string().optional(),
-        totalAmount: z.string().regex(/^\d+$/),
+        totalAmount: z.union([z.string(), z.number()]),
         count: z.coerce.number().int().min(2).max(60),
         frequency: z.enum(['DAILY', 'WEEKLY', 'MONTHLY', 'LAST_FRIDAY']).default('MONTHLY'),
         startDate: z.coerce.date(),
-        customAmounts: z.array(z.string().regex(/^\d+$/)).optional(),
+        customAmounts: z.array(z.union([z.string(), z.number()])).optional(),
         reserveFunds: z.boolean().default(true),
       })
       .parse(req.body);
@@ -46,9 +47,9 @@ installmentsRouter.post(
     });
     if (!beneficiary) throw notFound('Beneficiary not found');
     if (beneficiary.verificationStatus !== 'VERIFIED') throw badRequest('Verify the beneficiary first');
-    const total = BigInt(input.totalAmount);
+    const total = toMinor(input.totalAmount);
     if (total <= 0n) throw badRequest('Total amount must be positive');
-    const amounts = splitEvenly(total, input.count, input.customAmounts?.map(BigInt));
+    const amounts = splitEvenly(total, input.count, input.customAmounts?.map((value) => toMinor(value)));
     const dates = generateOccurrences({
       startDate: input.startDate,
       frequency: input.frequency as Frequency,
@@ -71,7 +72,7 @@ installmentsRouter.post(
         frequency: input.frequency as Frequency,
         startDate: input.startDate,
         endDate: dates[dates.length - 1],
-        customAmounts: input.customAmounts ? JSON.stringify(input.customAmounts) : null,
+        customAmounts: input.customAmounts ? JSON.stringify(amounts.map((value) => value.toString())) : null,
       },
     });
 

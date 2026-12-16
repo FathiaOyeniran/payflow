@@ -7,7 +7,7 @@ import { generateReference } from '../auth/security';
 import { addMinutes } from '../lib/time';
 import { logExecution, notify } from '../notifications/service';
 import { executePayment, getOrCreateWallet } from '../payments/service';
-import { materializeOccurrences } from './service';
+import { materializeOccurrences, refreshScheduleState } from './service';
 import { reserveFunds } from '../ledger/service';
 
 const workerId = `worker-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
@@ -19,11 +19,9 @@ async function materializeDueSchedules(now: Date) {
   });
   for (const schedule of schedules) {
     await materializeOccurrences(schedule.id, horizon);
-    const next = await prisma.scheduleOccurrence.findFirst({
-      where: { scheduleId: schedule.id, status: { in: ['PENDING', 'FAILED'] }, scheduledFor: { gt: now } },
-      orderBy: { scheduledFor: 'asc' },
-    });
-    await prisma.paymentSchedule.update({ where: { id: schedule.id }, data: { nextRunAt: next?.scheduledFor ?? null } });
+    // Sets nextRunAt from the earliest active occurrence (including due
+    // ones) and completes finite schedules that have nothing left to run.
+    await refreshScheduleState(schedule.id);
   }
 }
 
@@ -136,14 +134,17 @@ async function processOccurrence(
   const existing = await prisma.payment.findUnique({ where: { occurrenceId: occurrence.id } });
   if (existing?.status === 'SUCCESS') {
     await prisma.scheduleOccurrence.update({ where: { id: occurrence.id }, data: { status: 'SUCCESS' } });
+    await refreshScheduleState(schedule.id);
     return;
   }
   if (existing && ['CANCELLED', 'REFUNDED'].includes(existing.status)) {
     await prisma.scheduleOccurrence.update({ where: { id: occurrence.id }, data: { status: 'CANCELLED' } });
+    await refreshScheduleState(schedule.id);
     return;
   }
   if (existing?.status === 'PERMANENT_FAILED' && occurrence.status !== 'PERMANENT_FAILED') {
     await prisma.scheduleOccurrence.update({ where: { id: occurrence.id }, data: { status: 'PERMANENT_FAILED' } });
+    await refreshScheduleState(schedule.id);
     return;
   }
 
@@ -153,7 +154,14 @@ async function processOccurrence(
     await prisma.scheduleOccurrence.update({
       where: { id: occurrence.id },
       data: {
-        status: result.status === 'SUCCESS' ? 'SUCCESS' : 'PERMANENT_FAILED',
+        status:
+          result.status === 'SUCCESS'
+            ? 'SUCCESS'
+            : result.status === 'PERMANENT_FAILED'
+              ? 'PERMANENT_FAILED'
+              : result.status === 'PROCESSING'
+                ? 'PROCESSING'
+                : 'FAILED',
         attempts: result.retryCount,
         nextRetryAt: result.nextRetryAt,
         lastError: result.failureReason,
@@ -182,6 +190,10 @@ async function processOccurrence(
     });
     await logExecution('ERROR', 'Occurrence processing failed', { occurrenceId: occurrence.id, error: String(error) }, workerId);
   }
+  await prisma.paymentSchedule.update({ where: { id: schedule.id }, data: { lastRunAt: await clock.now() } });
+  // Advance nextRunAt, or complete/fail the schedule if this was its last
+  // occurrence (one-time schedules previously stayed ACTIVE forever).
+  await refreshScheduleState(schedule.id);
 }
 
 async function notifyUpcoming(now: Date) {

@@ -150,7 +150,7 @@ bulkRouter.post(
               email: z.string().email().optional(),
               accountNumber: z.string().optional(),
               bankCode: z.string().optional(),
-              amount: z.string().regex(/^\d+$/),
+              amount: z.union([z.string(), z.number()]),
             }),
           )
           .min(1)
@@ -162,7 +162,7 @@ bulkRouter.post(
       email: item.email ?? '',
       accountNumber: item.accountNumber ?? '',
       bankCode: item.bankCode ?? '',
-      amount: item.amount,
+      amount: String(item.amount),
     }));
     return created(res, await createBatchFromRows({ userId: req.user!.id, businessId: input.businessId, name: input.name, rows }));
   }),

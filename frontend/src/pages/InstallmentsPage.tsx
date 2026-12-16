@@ -8,7 +8,6 @@ import { CalendarRange, ChevronRight, ListChecks, Plus } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import type { Beneficiary, InstallmentPlan } from '@/lib/types';
 import { formatDate, formatMoney, titleCase, toDateTimeLocal } from '@/lib/format';
-import { toKobo } from '@/lib/utils';
 import {
   Button,
   Card,
@@ -86,7 +85,7 @@ function CreatePlanDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         beneficiaryId: values.beneficiaryId,
         title: values.title,
         description: values.description || undefined,
-        totalAmount: toKobo(values.totalAmount),
+        totalAmount: values.totalAmount,
         count: Number(values.count),
         frequency: values.frequency,
         startDate: new Date(values.startDate).toISOString(),

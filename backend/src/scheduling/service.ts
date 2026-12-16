@@ -124,6 +124,82 @@ async function reserveFirstOccurrence(scheduleId: string) {
   }
 }
 
+/**
+ * Recompute a schedule's nextRunAt/status from its occurrences.
+ *
+ * A schedule is finished only when no occurrence is still active
+ * (PENDING/FAILED/CLAIMED/PROCESSING) and no further occurrence can be
+ * materialized. Open-ended schedules therefore stay ACTIVE: refreshing one
+ * materializes the next horizon instead of completing it. A finite schedule
+ * whose occurrences all ended in permanent failure (with no success) is
+ * FAILED; otherwise a finished schedule is COMPLETED. Paused/cancelled
+ * schedules are left alone.
+ */
+export async function refreshScheduleState(scheduleId: string) {
+  const schedule = await prisma.paymentSchedule.findUnique({ where: { id: scheduleId } });
+  if (!schedule) throw notFound('Schedule not found');
+  if (schedule.status === 'PAUSED' || schedule.status === 'CANCELLED') return schedule;
+
+  const findActive = () =>
+    prisma.scheduleOccurrence.findFirst({
+      where: { scheduleId, status: { in: ['PENDING', 'FAILED', 'CLAIMED', 'PROCESSING'] } },
+      orderBy: { scheduledFor: 'asc' },
+    });
+
+  let active = await findActive();
+  if (!active) {
+    // Nothing materialized is left to run. Either the schedule is genuinely
+    // exhausted, or (open-ended / long-interval schedules) the next
+    // occurrence simply has not been materialized yet.
+    const now = await clock.now();
+    const horizon =
+      schedule.endDate ??
+      DateTime.fromJSDate(now.getTime() > schedule.startDate.getTime() ? now : schedule.startDate, {
+        zone: schedule.timezone,
+      })
+        .plus({ years: 2 })
+        .toJSDate();
+    await materializeOccurrences(scheduleId, horizon);
+    active = await findActive();
+    if (!active && !schedule.endDate && !schedule.maxOccurrences && schedule.frequency !== 'ONE_TIME') {
+      // Very long intervals can put the next occurrence beyond the horizon.
+      const last = await prisma.scheduleOccurrence.findFirst({
+        where: { scheduleId },
+        orderBy: { scheduledFor: 'desc' },
+      });
+      const next = await computeNextRun(schedule, last?.scheduledFor ?? now);
+      if (next) {
+        await materializeOccurrences(scheduleId, next);
+        active = await findActive();
+      }
+    }
+  }
+
+  if (active) {
+    return prisma.paymentSchedule.update({
+      where: { id: scheduleId },
+      data: {
+        // Preserve PENDING ("waiting for funds"); anything else that still
+        // has work to do is ACTIVE.
+        status: schedule.status === 'PENDING' ? 'PENDING' : 'ACTIVE',
+        nextRunAt: active.nextRetryAt ?? active.scheduledFor,
+      },
+    });
+  }
+
+  const [successes, permanentFailures] = await Promise.all([
+    prisma.scheduleOccurrence.count({ where: { scheduleId, status: 'SUCCESS' } }),
+    prisma.scheduleOccurrence.count({ where: { scheduleId, status: 'PERMANENT_FAILED' } }),
+  ]);
+  return prisma.paymentSchedule.update({
+    where: { id: scheduleId },
+    data: {
+      status: permanentFailures > 0 && successes === 0 ? 'FAILED' : 'COMPLETED',
+      nextRunAt: null,
+    },
+  });
+}
+
 export async function createSchedule(input: CreateScheduleInput) {
   validateScheduleInput(input);
   const beneficiary = await prisma.beneficiary.findUnique({ where: { id: input.beneficiaryId } });
@@ -282,29 +358,84 @@ async function releaseAllPending(scheduleId: string, userId: string, amount: big
 export async function pauseSchedule(id: string, userId: string) {
   const schedule = await prisma.paymentSchedule.findUnique({ where: { id } });
   if (!schedule || schedule.userId !== userId) throw notFound('Schedule not found');
+  if (schedule.status === 'COMPLETED' || schedule.status === 'CANCELLED') {
+    throw badRequest('Completed or cancelled schedules cannot be paused');
+  }
+  if (schedule.status === 'PAUSED') return getSchedule(id, userId);
   await assertNotClaimed(id);
   const occurrences = await releaseAllPending(id, userId, schedule.amount, schedule.fee);
+  // SKIPPED (not CANCELLED) marks occurrences held by the pause: on resume,
+  // future ones are reactivated and ones that fell during the pause stay
+  // skipped. FAILED occurrences keep their retry state; the worker does not
+  // claim anything while the schedule is PAUSED.
   await prisma.scheduleOccurrence.updateMany({
     where: { id: { in: occurrences.map((occurrence) => occurrence.id) } },
-    data: { status: 'CANCELLED' },
+    data: { status: 'SKIPPED', claimedAt: null, claimedBy: null, leaseUntil: null },
   });
-  const updated = await prisma.paymentSchedule.update({ where: { id }, data: { status: 'PAUSED' } });
+  await prisma.paymentSchedule.update({ where: { id }, data: { status: 'PAUSED', nextRunAt: null } });
   await notify({ userId, type: 'PAYMENT_CANCELLED', title: 'Schedule paused', message: `"${schedule.title}" was paused.`, data: { scheduleId: id } });
   return getSchedule(id, userId);
 }
 
+/**
+ * Resume semantics: occurrences that fell due while the schedule was paused
+ * are skipped (not caught up, and they still count toward maxOccurrences);
+ * future occurrences are reactivated and run on their original dates. If no
+ * future occurrence remains, the schedule completes instead of sitting
+ * ACTIVE with nextRunAt null. Resuming an already-ACTIVE schedule repairs
+ * legacy state left by the old pause implementation (future occurrences
+ * stuck CANCELLED) without skipping overdue pending work.
+ */
 export async function resumeSchedule(id: string, userId: string) {
   const schedule = await prisma.paymentSchedule.findUnique({ where: { id } });
   if (!schedule || schedule.userId !== userId) throw notFound('Schedule not found');
   if (schedule.status === 'COMPLETED' || schedule.status === 'CANCELLED') throw badRequest('This schedule cannot be resumed');
+  const wasPaused = schedule.status === 'PAUSED';
   const now = await clock.now();
-  const start = schedule.startDate.getTime() > now.getTime() ? schedule.startDate : now;
-  const updated = await prisma.paymentSchedule.update({
-    where: { id },
-    data: { status: 'ACTIVE', nextRunAt: start },
+  const horizon =
+    schedule.endDate ??
+    DateTime.fromJSDate(now.getTime() > schedule.startDate.getTime() ? now : schedule.startDate, {
+      zone: schedule.timezone,
+    })
+      .plus({ years: 2 })
+      .toJSDate();
+
+  await prisma.paymentSchedule.update({ where: { id }, data: { status: 'ACTIVE' } });
+  await materializeOccurrences(id, horizon);
+  if (wasPaused) {
+    // Anything pending in the past was materialized just now for a date that
+    // fell during the pause; it is skipped rather than caught up.
+    await prisma.scheduleOccurrence.updateMany({
+      where: { scheduleId: id, status: 'PENDING', scheduledFor: { lt: now }, payment: null },
+      data: { status: 'SKIPPED' },
+    });
+  }
+  // Reactivate future occurrences held by the pause (SKIPPED) or stuck
+  // CANCELLED by the previous pause implementation. Occurrences with a
+  // payment attached are never resurrected.
+  await prisma.scheduleOccurrence.updateMany({
+    where: {
+      scheduleId: id,
+      status: { in: ['SKIPPED', 'CANCELLED'] },
+      scheduledFor: { gte: now },
+      payment: null,
+    },
+    data: { status: 'PENDING', claimedAt: null, claimedBy: null, leaseUntil: null, nextRetryAt: null },
   });
-  await materializeOccurrences(id, schedule.endDate ?? DateTime.fromJSDate(start).plus({ years: 2 }).toJSDate());
-  await reserveFirstOccurrence(id);
+  const refreshed = await refreshScheduleState(id);
+  if (refreshed.status === 'ACTIVE' || refreshed.status === 'PENDING') {
+    await reserveFirstOccurrence(id);
+    // Reserving may flip the schedule to PENDING (waiting for funds); make
+    // sure nextRunAt still points at the next occurrence either way.
+    await refreshScheduleState(id);
+  }
+  await notify({
+    userId,
+    type: 'PAYMENT_SCHEDULED',
+    title: 'Schedule resumed',
+    message: `"${schedule.title}" was resumed.`,
+    data: { scheduleId: id },
+  });
   return getSchedule(id, userId);
 }
 
