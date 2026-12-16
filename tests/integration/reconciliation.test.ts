@@ -39,7 +39,8 @@ describe('reconciliation at scale', () => {
 
     const run = await runReconciliation();
     expect(run.status).toBe('COMPLETED');
-    expect(run.summary).toMatchObject({ total: 0, ledgerBalanced: true });
+    expect(run.summary).toMatchObject({ totalIssues: 0, total: 0, ledgerBalanced: true });
+    expect(run.summary.paymentsChecked).toBeGreaterThanOrEqual(500);
     expect(run.records).toHaveLength(0);
     expect(await assertLedgerBalanced()).toEqual({ balanced: true, discrepancies: [] });
   }, 180_000);
@@ -64,7 +65,8 @@ describe('reconciliation at scale', () => {
     });
 
     const run = await runReconciliation();
-    expect(run.summary.total).toBeGreaterThan(0);
+    expect(run.summary.totalIssues).toBeGreaterThan(0);
+    expect(run.summary.total).toBe(run.summary.totalIssues);
     expect(run.records.some((record) => record.issue === 'AMOUNT_MISMATCH' && record.severity === 'CRITICAL')).toBe(
       true,
     );

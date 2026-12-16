@@ -87,16 +87,29 @@ export async function runReconciliation() {
   if (records.length > 0) {
     await prisma.reconciliationRecord.createMany({ data: records.map((record) => ({ ...record, runId: run.id })) });
   }
-  const summary = records.reduce<Record<string, number>>((acc, record) => {
+  const issueCounts = records.reduce<Record<string, number>>((acc, record) => {
     acc[record.issue] = (acc[record.issue] ?? 0) + 1;
     return acc;
   }, {});
+  const providerTransactionsChecked = await prisma.providerTransaction.count();
   const finished = await prisma.reconciliationRun.update({
     where: { id: run.id },
     data: {
       status: 'COMPLETED',
       finishedAt: await clock.now(),
-      summary: { ...summary, total: records.length, ledgerBalanced: ledgerCheck.balanced } as Prisma.InputJsonValue,
+      summary: {
+        // Per-issue counts stay at the top level for existing consumers;
+        // the unambiguous fields below are the ones to read going forward.
+        ...issueCounts,
+        issueCounts,
+        totalIssues: records.length,
+        paymentsChecked: payments.length,
+        providerTransactionsChecked,
+        // Deprecated alias: this was always the issue count, never a
+        // transaction count. Kept so older consumers don't break.
+        total: records.length,
+        ledgerBalanced: ledgerCheck.balanced,
+      } as Prisma.InputJsonValue,
     },
   });
   return { ...finished, records: await prisma.reconciliationRecord.findMany({ where: { runId: run.id } }) };

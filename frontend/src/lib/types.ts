@@ -240,7 +240,15 @@ export interface AdminDashboard {
 export interface ReconciliationRun {
   id: string;
   status: string;
-  summary?: { total?: number; ledgerBalanced?: boolean; [key: string]: unknown } | null;
+  summary?: {
+    totalIssues?: number;
+    paymentsChecked?: number;
+    providerTransactionsChecked?: number;
+    /** @deprecated Issue count; use totalIssues. */
+    total?: number;
+    ledgerBalanced?: boolean;
+    [key: string]: unknown;
+  } | null;
   startedAt: string;
   finishedAt?: string | null;
   records?: ReconciliationRecord[];

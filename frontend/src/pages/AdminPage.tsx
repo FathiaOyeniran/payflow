@@ -65,7 +65,15 @@ interface ReconciliationRecord {
 interface ReconciliationRun {
   id: string;
   status: string;
-  summary?: { total?: number; ledgerBalanced?: boolean; [key: string]: unknown } | null;
+  summary?: {
+    totalIssues?: number;
+    paymentsChecked?: number;
+    providerTransactionsChecked?: number;
+    /** @deprecated Issue count; use totalIssues. */
+    total?: number;
+    ledgerBalanced?: boolean;
+    [key: string]: unknown;
+  } | null;
   startedAt: string;
   finishedAt?: string | null;
   records?: ReconciliationRecord[];
@@ -171,7 +179,7 @@ export function AdminPage() {
   const reconcile = useMutation({
     mutationFn: async () => (await api.post<ReconciliationRun>('/admin/reconciliation/run')).data,
     onSuccess: (run) => {
-      const total = Number(run.summary?.total ?? run.records?.length ?? 0);
+      const total = Number(run.summary?.totalIssues ?? run.summary?.total ?? run.records?.length ?? 0);
       if (total > 0) toast.warning('Reconciliation complete', `${total} issue(s) recorded.`);
       else toast.success('Reconciliation clean', 'No discrepancies found.');
       invalidateAll();
@@ -371,14 +379,18 @@ export function AdminPage() {
                 <EmptyState title="No reconciliation yet" description="Run a reconciliation to compare internal records with provider events." icon={Scale} />
               ) : (
                 <>
-                  <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                  <div className="mb-4 grid gap-3 sm:grid-cols-4">
                     <div className="rounded-xl bg-slate-50 p-3">
                       <p className="text-xs text-slate-500">Run</p>
                       <p className="mt-0.5 font-mono text-xs text-slate-700">{run.id.slice(0, 12)}…</p>
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3">
                       <p className="text-xs text-slate-500">Issues</p>
-                      <p className="mt-0.5 text-lg font-bold text-slate-900">{Number(run.summary?.total ?? run.records?.length ?? 0)}</p>
+                      <p className="mt-0.5 text-lg font-bold text-slate-900">{Number(run.summary?.totalIssues ?? run.summary?.total ?? run.records?.length ?? 0)}</p>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">Payments checked</p>
+                      <p className="mt-0.5 text-lg font-bold text-slate-900">{run.summary?.paymentsChecked ?? '—'}</p>
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3">
                       <p className="text-xs text-slate-500">Ledger</p>
