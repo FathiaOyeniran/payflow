@@ -197,6 +197,9 @@ bulkRouter.get(
       }),
     ]);
     if (!batch) throw notFound('Batch not found');
+    // Only members of the owning business (or an admin) may view a batch,
+    // matching the submit/approve/reject checks below.
+    if (req.user!.role !== 'ADMIN') await businessForUser(req.user!.id, batch.businessId);
     return ok(res, {
       ...batch,
       totalAmount: batch.totalAmount.toString(),
@@ -278,7 +281,9 @@ bulkRouter.post(
           amount: item.amount,
           description: `${batch.name} — row ${item.rowNumber}`,
           category: 'SALARY',
-          channel: 'MOCK',
+          // No explicit channel: createTransfer settles platform-wallet
+          // beneficiaries internally (crediting their wallet) and bank
+          // beneficiaries through the mock provider.
           pinVerified: true,
           idempotencyKey: `bulk:${item.id}`,
         });

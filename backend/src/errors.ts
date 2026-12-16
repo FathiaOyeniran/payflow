@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { ZodError } from 'zod';
 
 export class AppError extends Error {
   constructor(
@@ -22,6 +23,11 @@ export const tooMany = (message = 'Too many requests') => new AppError(429, 'RAT
 
 export function normalizeError(error: unknown): AppError {
   if (error instanceof AppError) return error;
+  if (error instanceof ZodError) {
+    const first = error.issues[0];
+    const field = first?.path.join('.');
+    return badRequest(field ? `${field}: ${first.message}` : (first?.message ?? 'Invalid request'), error.issues);
+  }
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     if (error.code === 'P2002') {
       const target = (error.meta?.target as string[] | undefined)?.join(', ') ?? 'record';

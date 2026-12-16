@@ -21,10 +21,12 @@ import {
 } from '@/components/ui';
 import { useToast } from '@/components/toast';
 import { ScheduleDialog } from '@/components/ScheduleDialog';
+import { useAuth } from '@/context/AuthContext';
 
 const STATUS_OPTIONS = ['', 'ACTIVE', 'PENDING', 'PAUSED', 'COMPLETED', 'CANCELLED'];
 
 export function SchedulesPage() {
+  const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [status, setStatus] = React.useState('');
@@ -76,9 +78,11 @@ export function SchedulesPage() {
         description="Recurring transfers with deterministic occurrence generation, timezone-aware dates and idempotent execution."
         actions={
           <>
-            <Button variant="outline" onClick={() => runDue.mutate()} loading={runDue.isPending}>
-              <RotateCw className="h-4 w-4" /> Run due now
-            </Button>
+            {user?.role === 'ADMIN' ? (
+              <Button variant="outline" onClick={() => runDue.mutate()} loading={runDue.isPending}>
+                <RotateCw className="h-4 w-4" /> Run due now
+              </Button>
+            ) : null}
             <Button onClick={() => setDialogOpen(true)}>
               <CalendarPlus className="h-4 w-4" /> New schedule
             </Button>

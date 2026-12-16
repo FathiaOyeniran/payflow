@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -30,6 +30,7 @@ import {
   StatusBadge,
 } from '@/components/ui';
 import { useToast } from '@/components/toast';
+import { RetryTransferDialog } from '@/components/payment-dialogs';
 
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -44,7 +45,7 @@ export function TransactionDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const queryClient = useQueryClient();
+  const [retryOpen, setRetryOpen] = React.useState(false);
 
   const query = useQuery({
     queryKey: ['transaction', id],
@@ -52,17 +53,6 @@ export function TransactionDetailPage() {
     enabled: Boolean(id),
   });
 
-  const retry = useMutation({
-    mutationFn: async () => (await api.post<Payment>(`/transfers/${id}/retry`)).data,
-    onSuccess: (payment) => {
-      if (payment.status === 'SUCCESS') toast.success('Retry succeeded', `${payment.reference} completed.`);
-      else toast.error('Retry failed', payment.failureReason ?? 'The payment still fails.');
-      void queryClient.invalidateQueries({ queryKey: ['transaction', id] });
-      void queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallet'] });
-    },
-    onError: (error) => toast.error('Retry failed', errorMessage(error)),
-  });
 
   const downloadReceipt = async () => {
     if (!query.data) return;
@@ -106,7 +96,7 @@ export function TransactionDetailPage() {
         actions={
           <>
             {payment.status.includes('FAILED') ? (
-              <Button variant="outline" onClick={() => retry.mutate()} loading={retry.isPending}>
+              <Button variant="outline" onClick={() => setRetryOpen(true)}>
                 <RotateCcw className="h-4 w-4" /> Retry payment
               </Button>
             ) : null}
@@ -283,6 +273,7 @@ export function TransactionDetailPage() {
           investigate and resolve the discrepancy.
         </Alert>
       ) : null}
+      <RetryTransferDialog paymentId={id} open={retryOpen} onOpenChange={setRetryOpen} />
     </div>
   );
 }

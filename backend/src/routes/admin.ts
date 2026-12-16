@@ -71,7 +71,26 @@ adminRouter.get(
         skip,
         take: pageSize,
         orderBy: { createdAt: 'desc' },
-        include: { wallet: true, _count: { select: { paymentsSent: true } } },
+        // Explicit select so credential material (passwordHash, pinHash)
+        // and other internal fields never leave the API.
+        select: {
+          id: true,
+          email: true,
+          phone: true,
+          fullName: true,
+          role: true,
+          accountType: true,
+          status: true,
+          emailVerifiedAt: true,
+          failedLoginAttempts: true,
+          lockedUntil: true,
+          createdAt: true,
+          updatedAt: true,
+          wallet: {
+            select: { id: true, currency: true, availableBalance: true, reservedBalance: true, createdAt: true, updatedAt: true },
+          },
+          _count: { select: { paymentsSent: true } },
+        },
       }),
       prisma.user.count({ where }),
     ]);

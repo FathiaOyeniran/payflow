@@ -33,6 +33,7 @@ import {
 } from '@/components/ui';
 import { useToast } from '@/components/toast';
 import { ScheduleDialog } from '@/components/ScheduleDialog';
+import { useAuth } from '@/context/AuthContext';
 
 function Metric({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -45,6 +46,7 @@ function Metric({ label, value, hint }: { label: string; value: string; hint?: s
 }
 
 export function ScheduleDetailPage() {
+  const { user } = useAuth();
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
@@ -138,9 +140,11 @@ export function ScheduleDetailPage() {
         description={schedule.description ?? `${titleCase(schedule.frequency)} payment to ${schedule.beneficiary?.name ?? 'beneficiary'}.`}
         actions={
           <>
-            <Button variant="outline" onClick={() => runDue.mutate()} loading={runDue.isPending}>
-              <RotateCw className="h-4 w-4" /> Run due
-            </Button>
+            {user?.role === 'ADMIN' ? (
+              <Button variant="outline" onClick={() => runDue.mutate()} loading={runDue.isPending}>
+                <RotateCw className="h-4 w-4" /> Run due
+              </Button>
+            ) : null}
             {!['COMPLETED', 'CANCELLED'].includes(schedule.status) ? (
               <Button variant="outline" onClick={() => setEditOpen(true)}>
                 <Pencil className="h-4 w-4" /> Edit

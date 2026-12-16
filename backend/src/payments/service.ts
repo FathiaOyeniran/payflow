@@ -65,6 +65,13 @@ export async function getOrCreateWallet(userId: string) {
   return prisma.wallet.create({ data: { userId, currency: 'NGN' } });
 }
 
+function assertSameTransfer(existing: Payment, input: TransferInput): Payment {
+  if (existing.payerId !== input.payerId || existing.beneficiaryId !== input.beneficiaryId || existing.amount !== input.amount) {
+    throw conflict('This idempotency key was already used for a different transfer');
+  }
+  return existing;
+}
+
 /** Creates and executes a transfer (or records a controlled failure). */
 export async function createTransfer(input: TransferInput): Promise<Payment> {
   const beneficiary = await prisma.beneficiary.findUnique({ where: { id: input.beneficiaryId } });
@@ -73,6 +80,14 @@ export async function createTransfer(input: TransferInput): Promise<Payment> {
   if (beneficiary.verificationStatus !== 'VERIFIED') throw badRequest('Beneficiary must be verified before payments');
   if (input.amount <= 0n) throw badRequest('Transfer amount must be greater than zero');
   if (!input.pinVerified) throw forbidden('Transaction PIN verification is required');
+
+  // Idempotent replay: a repeat submission with the same key returns the
+  // original payment instead of creating (and paying) a second one. This
+  // check runs before limits so a replay is not blocked by its own total.
+  if (input.idempotencyKey) {
+    const existing = await prisma.payment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+    if (existing) return assertSameTransfer(existing, input);
+  }
 
   const fee = feeFor(input.amount, input.fee);
   const total = input.amount + fee;
@@ -84,26 +99,37 @@ export async function createTransfer(input: TransferInput): Promise<Payment> {
   const reference = generateReference('PAY');
   const idempotencyKey = input.idempotencyKey ?? `transfer:${reference}`;
 
-  const payment = await prisma.payment.create({
-    data: {
-      reference,
-      idempotencyKey,
-      payerId: input.payerId,
-      payeeId,
-      beneficiaryId: beneficiary.id,
-      type: channel === 'INTERNAL' ? 'WALLET_TRANSFER' : 'BANK_TRANSFER',
-      amount: input.amount,
-      fee,
-      total,
-      status: 'PENDING',
-      channel,
-      description: input.description ?? beneficiary.name,
-      category: input.category ?? beneficiary.category,
-      pinVerifiedAt: now,
-      maxRetries: env.MAX_RETRIES,
-      metadata: input.metadata ? JSON.stringify(input.metadata) : null,
-    },
-  });
+  let payment: Payment;
+  try {
+    payment = await prisma.payment.create({
+      data: {
+        reference,
+        idempotencyKey,
+        payerId: input.payerId,
+        payeeId,
+        beneficiaryId: beneficiary.id,
+        type: channel === 'INTERNAL' ? 'WALLET_TRANSFER' : 'BANK_TRANSFER',
+        amount: input.amount,
+        fee,
+        total,
+        status: 'PENDING',
+        channel,
+        description: input.description ?? beneficiary.name,
+        category: input.category ?? beneficiary.category,
+        pinVerifiedAt: now,
+        maxRetries: env.MAX_RETRIES,
+        metadata: input.metadata ? JSON.stringify(input.metadata) : null,
+      },
+    });
+  } catch (error) {
+    // Concurrent duplicate submission: the unique idempotency key lost the
+    // race, so return the payment the winning request created.
+    if (input.idempotencyKey && (error as { code?: string }).code === 'P2002') {
+      const existing = await prisma.payment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+      if (existing) return assertSameTransfer(existing, input);
+    }
+    throw error;
+  }
 
   return executePayment(payment.id);
 }

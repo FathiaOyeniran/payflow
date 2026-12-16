@@ -1,8 +1,8 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeftRight, ExternalLink, RotateCcw, Send } from 'lucide-react';
-import { api, errorMessage } from '@/lib/api';
+import { api } from '@/lib/api';
 import type { Payment } from '@/lib/types';
 import { formatDateTime, formatMoney, titleCase } from '@/lib/format';
 import {
@@ -19,14 +19,12 @@ import {
   StatusBadge,
   TableSkeleton,
 } from '@/components/ui';
-import { useToast } from '@/components/toast';
-import { TransferDialog } from '@/components/payment-dialogs';
+import { RetryTransferDialog, TransferDialog } from '@/components/payment-dialogs';
 
 export function TransfersPage() {
-  const toast = useToast();
-  const queryClient = useQueryClient();
   const [page, setPage] = React.useState(1);
   const [sendOpen, setSendOpen] = React.useState(false);
+  const [retryId, setRetryId] = React.useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ['transfers', page],
@@ -36,17 +34,6 @@ export function TransfersPage() {
     },
   });
 
-  const retry = useMutation({
-    mutationFn: async (id: string) => (await api.post<Payment>(`/transfers/${id}/retry`)).data,
-    onSuccess: (payment) => {
-      if (payment.status === 'SUCCESS') toast.success('Retry succeeded', `${payment.reference} completed.`);
-      else toast.error('Retry failed', payment.failureReason ?? 'The payment is still failing.');
-      void queryClient.invalidateQueries({ queryKey: ['transfers'] });
-      void queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallet'] });
-    },
-    onError: (error) => toast.error('Retry failed', errorMessage(error)),
-  });
 
   const items = query.data?.items ?? [];
   const sent = items.filter((item) => item.status === 'SUCCESS').reduce((sum, item) => sum + Number(item.amount), 0);
@@ -137,7 +124,7 @@ export function TransfersPage() {
                         <td>
                           <div className="flex items-center justify-end gap-1">
                             {payment.status.includes('FAILED') ? (
-                              <Button variant="ghost" size="icon" title="Retry payment" onClick={() => retry.mutate(payment.id)} disabled={retry.isPending}>
+                              <Button variant="ghost" size="icon" title="Retry payment" onClick={() => setRetryId(payment.id)}>
                                 <RotateCcw className="h-4 w-4" />
                               </Button>
                             ) : null}
@@ -166,6 +153,7 @@ export function TransfersPage() {
       </Card>
 
       <TransferDialog open={sendOpen} onOpenChange={setSendOpen} />
+      <RetryTransferDialog paymentId={retryId} open={retryId !== null} onOpenChange={(open) => { if (!open) setRetryId(null); }} />
     </div>
   );
 }

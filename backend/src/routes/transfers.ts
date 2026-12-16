@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Category, PaymentChannel, Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { asyncRoute, created, ok, paginate, paginationFrom } from '../http';
-import { forbidden, notFound } from '../errors';
+import { badRequest, forbidden, notFound } from '../errors';
 import { requireAuth, requirePin } from '../auth/middleware';
 import { toMinor } from '../lib/money';
 import { clock } from '../clock';
@@ -21,6 +21,7 @@ const createSchema = z.object({
   category: z.enum(['RENT', 'SALARY', 'SCHOOL_FEES', 'BILLS', 'SUPPLIERS', 'FAMILY', 'SUBSCRIPTIONS', 'LOAN', 'OTHER']).optional(),
   channel: z.enum(['INTERNAL', 'MOCK', 'PAYSTACK', 'FLUTTERWAVE']).optional(),
   scheduledFor: z.coerce.date().optional(),
+  idempotencyKey: z.string().min(8).max(200).optional(),
 });
 
 transfersRouter.post(
@@ -29,7 +30,17 @@ transfersRouter.post(
     const input = createSchema.parse(req.body);
     await requirePin(req, req.user!.id, input.pin);
     const amount = toMinor(input.amount);
+    // Client idempotency key from the Idempotency-Key header or the body,
+    // namespaced by payer so keys cannot collide across accounts. A repeat
+    // submission with the same key returns the original payment instead of
+    // paying twice. Requests without a key keep the previous behaviour.
+    const headerKey = req.headers['idempotency-key'];
+    const clientKey = input.idempotencyKey ?? (typeof headerKey === 'string' && headerKey.trim() ? headerKey.trim() : undefined);
+    if (clientKey && (clientKey.length < 8 || clientKey.length > 200)) {
+      throw badRequest('Idempotency-Key must be between 8 and 200 characters');
+    }
     if (input.scheduledFor && input.scheduledFor.getTime() > (await clock.now()).getTime()) {
+      if (clientKey) throw badRequest('Idempotency-Key is not supported for scheduled transfers yet');
       const schedule = await createOneTimeSchedule({
         userId: req.user!.id,
         beneficiaryId: input.beneficiaryId,
@@ -49,6 +60,7 @@ transfersRouter.post(
       category: input.category as Category | undefined,
       channel: input.channel as PaymentChannel | undefined,
       pinVerified: true,
+      idempotencyKey: clientKey ? `transfer:${req.user!.id}:${clientKey}` : undefined,
     });
     return created(res, { mode: 'IMMEDIATE', payment: { ...payment, amount: payment.amount.toString(), total: payment.total.toString() } });
   }),
@@ -104,6 +116,10 @@ transfersRouter.post(
 transfersRouter.post(
   '/:id/retry',
   asyncRoute(async (req, res) => {
+    // Retrying moves money again, so it requires the transaction PIN
+    // just like creating or confirming a transfer.
+    const { pin } = z.object({ pin: z.string().min(4) }).parse(req.body ?? {});
+    await requirePin(req, req.user!.id, pin);
     const payment = await prisma.payment.findFirst({ where: { id: req.params.id, payerId: req.user!.id } });
     if (!payment) throw notFound('Transfer not found');
     const updated = await retryFailedPayment(payment.id);

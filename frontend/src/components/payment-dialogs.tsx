@@ -36,6 +36,11 @@ export function TransferDialog({
   const toast = useToast();
   const queryClient = useQueryClient();
   const [result, setResult] = React.useState<Payment | null>(null);
+  // One idempotency key per distinct submission: a double-click or a
+  // retried request with the same details reuses the key so the server
+  // returns the original payment instead of paying twice, while edited
+  // details get a fresh key.
+  const idempotencyRef = React.useRef<{ fingerprint: string; key: string } | null>(null);
 
   const { data: beneficiaries, isLoading } = useQuery({
     queryKey: ['beneficiaries', 'verified'],
@@ -66,15 +71,26 @@ export function TransferDialog({
 
   const mutation = useMutation({
     mutationFn: async (values: TransferValues) => {
-      const { data } = await api.post<{ mode: string; payment: Payment }>('/transfers', {
-        beneficiaryId: values.beneficiaryId,
-        amount: values.amount,
-        description: values.description || undefined,
-        pin: values.pin,
-      });
+      const fingerprint = JSON.stringify([values.beneficiaryId, values.amount, values.description ?? '']);
+      if (idempotencyRef.current?.fingerprint !== fingerprint) {
+        idempotencyRef.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      const { data } = await api.post<{ mode: string; payment: Payment }>(
+        '/transfers',
+        {
+          beneficiaryId: values.beneficiaryId,
+          amount: values.amount,
+          description: values.description || undefined,
+          pin: values.pin,
+        },
+        { headers: { 'Idempotency-Key': idempotencyRef.current.key } },
+      );
       return data.payment;
     },
     onSuccess: (payment) => {
+      // The submission is complete; the next send is a new payment and
+      // must get a fresh key even if the details are identical.
+      idempotencyRef.current = null;
       setResult(payment);
       form.reset({ ...form.getValues(), amount: '', pin: '' });
       void queryClient.invalidateQueries({ queryKey: ['wallet'] });
@@ -178,6 +194,75 @@ export function TransferDialog({
           </div>
         </form>
       )}
+    </Dialog>
+  );
+}
+
+export function RetryTransferDialog({
+  paymentId,
+  open,
+  onOpenChange,
+  onSuccess,
+}: {
+  paymentId: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSuccess?: (payment: Payment) => void;
+}) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [pin, setPin] = React.useState('');
+
+  React.useEffect(() => {
+    if (open) setPin('');
+  }, [open]);
+
+  const mutation = useMutation({
+    mutationFn: async () => (await api.post<Payment>(`/transfers/${paymentId}/retry`, { pin })).data,
+    onSuccess: (payment) => {
+      if (payment.status === 'SUCCESS') toast.success('Retry succeeded', `${payment.reference} completed.`);
+      else toast.error('Retry failed', payment.failureReason ?? 'The payment is still failing.');
+      void queryClient.invalidateQueries({ queryKey: ['transfers'] });
+      void queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['transaction', paymentId] });
+      void queryClient.invalidateQueries({ queryKey: ['wallet'] });
+      onSuccess?.(payment);
+      onOpenChange(false);
+    },
+    onError: (error) => toast.error('Retry failed', errorMessage(error)),
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Retry payment"
+      description="Enter your transaction PIN to retry this payment."
+      size="sm"
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button onClick={() => mutation.mutate()} loading={mutation.isPending} disabled={pin.length < 4}>
+            Retry payment
+          </Button>
+        </>
+      }
+    >
+      <Field label="Transaction PIN" hint="Demo PIN: 1234">
+        <Input
+          type="password"
+          inputMode="numeric"
+          maxLength={6}
+          placeholder="••••"
+          value={pin}
+          onChange={(event) => setPin(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && pin.length >= 4) mutation.mutate();
+          }}
+        />
+      </Field>
     </Dialog>
   );
 }
