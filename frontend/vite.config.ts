@@ -20,5 +20,13 @@ export default defineConfig({
   build: {
     outDir: path.resolve(process.cwd(), 'dist/web'),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+          'vendor-query': ['@tanstack/react-query'],
+        },
+      },
+    },
   },
 });

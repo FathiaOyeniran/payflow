@@ -8,7 +8,7 @@ export const payeeRouter = Router();
 payeeRouter.use(requireAuth);
 
 async function payeeData(userId: string) {
-  const [plans, incoming, expected] = await Promise.all([
+  const [plans, incoming] = await Promise.all([
     prisma.installmentPlan.findMany({
       where: { payeeId: userId },
       include: { beneficiary: { select: { name: true } }, installments: { orderBy: { index: 'asc' } } },

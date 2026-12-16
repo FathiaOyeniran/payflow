@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, BellRing, CheckCheck, Inbox, Settings2 } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import type { Notification, NotificationPreferences } from '@/lib/types';
-import { formatDateTime, formatRelative, titleCase } from '@/lib/format';
+import { formatDateTime, formatRelative } from '@/lib/format';
 import {
   Button,
   Card,
@@ -18,7 +18,6 @@ import {
   StatusBadge,
   Switch,
   Tabs,
-  TabsContent,
   TabsList,
   TabsTrigger,
 } from '@/components/ui';

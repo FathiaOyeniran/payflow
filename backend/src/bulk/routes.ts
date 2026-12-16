@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { parse } from 'csv-parse/sync';
-import type { Category } from '@prisma/client';
 import { prisma } from '../db';
 import { clock } from '../clock';
 import { asyncRoute, created, ok, paginate, paginationFrom } from '../http';

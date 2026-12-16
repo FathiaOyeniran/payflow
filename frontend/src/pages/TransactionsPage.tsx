@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowDownLeft, ArrowUpRight, Download, ExternalLink, ReceiptText, Search } from 'lucide-react';
 import { api, download, errorMessage } from '@/lib/api';
 import type { Payment } from '@/lib/types';
-import { formatDate, formatDateTime, formatMoney, titleCase } from '@/lib/format';
+import { formatDateTime, formatMoney, titleCase } from '@/lib/format';
 import {
   Button,
   Card,

@@ -51,6 +51,7 @@ Requirements: Node.js 22+, npm.
 ```powershell
 $env:NODE_OPTIONS='--dns-result-order=ipv4first'
 npm install
+Copy-Item .env.example .env   # defaults target the embedded Postgres below
 npm run dev:db                 # terminal 1: embedded Postgres on 127.0.0.1:55432
 npm run prisma:push            # create schema from prisma/schema.prisma
 npm run seed                   # load demo users, wallets, schedules, pending batch
@@ -58,7 +59,7 @@ npm run dev:api                # terminal 2: API + built SPA on http://localhost
 npm run dev:web                # terminal 3 (optional): Vite dev server on http://localhost:5173
 ```
 
-The checked-in `.env` points at the embedded Postgres instance. Copy `.env.example` and adjust for a different database.
+Copy `.env.example` to `.env` first (`cp .env.example .env`); by default it points at the embedded Postgres instance on 127.0.0.1:55432. Adjust it for a different database (e.g. Docker Compose on port 5432).
 
 If the embedded database reports a stale shared-memory block after an unclean shutdown, stop lingering `postgres` processes and rerun `npm run dev:db`.
 

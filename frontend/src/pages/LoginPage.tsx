@@ -51,7 +51,7 @@ export function LoginPage() {
     }
   });
 
-  const useDemo = (account: DemoAccount) => {
+  const applyDemo = (account: DemoAccount) => {
     form.setValue('email', account.email);
     form.setValue('password', account.password);
     setError(null);
@@ -185,7 +185,7 @@ export function LoginPage() {
               <button
                 key={account.id}
                 type="button"
-                onClick={() => useDemo(account)}
+                onClick={() => applyDemo(account)}
                 className="focus-ring rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-brand-300 hover:bg-brand-50/40"
               >
                 <div className="flex items-center justify-between gap-2">
