@@ -34,11 +34,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  const login = React.useCallback(async (email: string, password: string) => {
-    const { data } = await api.post<{ user: User; token: string }>('/auth/login', { email, password });
-    setUser(data.user);
-    return data.user;
-  }, []);
+  const login = React.useCallback(
+    async (email: string, password: string) => {
+      const { data } = await api.post<{ user: User; token: string }>('/auth/login', { email, password });
+      setUser(data.user);
+      await refresh();
+      return data.user;
+    },
+    [refresh],
+  );
 
   const register = React.useCallback(
     async (input: { fullName: string; email: string; phone: string; password: string; accountType: 'INDIVIDUAL' | 'BUSINESS' }) => {

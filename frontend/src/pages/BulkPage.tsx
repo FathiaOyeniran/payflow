@@ -115,6 +115,28 @@ function CreateBatchDialog({ open, onOpenChange, onCreated }: { open: boolean; o
           error={form.formState.errors.csv?.message}
           hint="Required columns: name, amount. Provide either email or accountNumber + bankCode."
         >
+          <div className="mb-2 flex items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50">
+              <Upload className="h-3.5 w-3.5" />
+              Choose CSV file
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const text = await file.text();
+                  form.setValue('csv', text, { shouldValidate: true });
+                  if (!form.getValues('name')) {
+                    form.setValue('name', file.name.replace(/\.csv$/i, ''), { shouldValidate: true });
+                  }
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <span className="text-xs text-slate-400">or paste CSV below</span>
+          </div>
           <Textarea className="min-h-[180px] font-mono text-xs" {...form.register('csv')} />
         </Field>
         <div className="flex items-start gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
