@@ -81,6 +81,47 @@ describe('bulk payment approval workflow', () => {
     expect(await assertLedgerBalanced()).toEqual({ balanced: true, discrepancies: [] });
   });
 
+  it('credits platform-wallet recipients internally instead of provider clearing', async () => {
+    const creator = await createUser({ role: 'PAYER', accountType: 'BUSINESS', balance: 100_000_000n });
+    const approver = await createUser({ role: 'APPROVER', accountType: 'BUSINESS' });
+    const payee = await createUser({ role: 'PAYEE', balance: 5_000n });
+    const business = await createBusinessWithMembers(creator.id, approver.id);
+
+    const created = await request(app)
+      .post('/api/bulk-payments')
+      .set('Cookie', authCookie(creator))
+      .send({
+        name: 'Wallet Payroll',
+        businessId: business.id,
+        items: [{ name: 'Wallet Payee', email: payee.email, amount: '10000' }],
+      });
+    expect(created.status).toBe(201);
+    const batchId = created.body.data.id as string;
+
+    const submit = await request(app)
+      .post(`/api/bulk-payments/${batchId}/submit`)
+      .set('Cookie', authCookie(creator));
+    expect(submit.status).toBe(200);
+
+    const approve = await request(app)
+      .post(`/api/bulk-payments/${batchId}/approve`)
+      .set('Cookie', authCookie(approver))
+      .send({ note: 'Approved' });
+    expect(approve.status).toBe(200);
+    expect(approve.body.data).toMatchObject({ status: 'COMPLETED', processed: 1 });
+
+    const item = await prisma.bulkPaymentItem.findFirstOrThrow({ where: { batchId } });
+    expect(item.status).toBe('SUCCESS');
+    const payment = await prisma.payment.findUniqueOrThrow({ where: { id: item.paymentId! } });
+    expect(payment.channel).toBe('INTERNAL');
+    expect(payment.type).toBe('WALLET_TRANSFER');
+    expect(payment.payeeId).toBe(payee.id);
+    // ₦10,000 = 1,000,000 kobo actually landed in the payee's wallet.
+    expect(await walletBalance(payee.id)).toMatchObject({ available: 1_005_000n, reserved: 0n });
+    expect(await walletBalance(creator.id)).toMatchObject({ available: 99_000_000n, reserved: 0n });
+    expect(await assertLedgerBalanced()).toEqual({ balanced: true, discrepancies: [] });
+  });
+
   it('rejects an unsubmitted batch without executing any payment', async () => {
     const { creator, approver, batchId } = await setupBatch();
 

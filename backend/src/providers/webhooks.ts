@@ -69,6 +69,10 @@ export interface WebhookResult {
 
 /** Stores and processes a provider event exactly once. */
 export async function processWebhook(provider: Provider, payload: Record<string, unknown>, signatureValid: boolean): Promise<WebhookResult> {
+  // Reject before storing anything: an invalid-signature event must not
+  // claim the event ID, or it would poison deduplication and block the
+  // legitimate correctly-signed delivery of the same event.
+  if (!signatureValid) throw unauthorized('Invalid webhook signature');
   const event = normalize(provider, payload);
   let stored;
   try {
@@ -88,7 +92,6 @@ export async function processWebhook(provider: Provider, payload: Record<string,
     }
     throw error;
   }
-  if (!signatureValid) throw unauthorized('Invalid webhook signature');
 
   const payment = event.reference
     ? await prisma.payment.findFirst({

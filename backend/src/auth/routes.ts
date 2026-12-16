@@ -184,9 +184,14 @@ authRouter.post(
         type: 'SECURITY_ALERT',
         title: 'Password reset requested',
         message: 'A password reset was requested for your account.',
-        data: { token: rawToken },
       });
-      return ok(res, { message: 'If the account exists, a reset token has been issued.', resetToken: rawToken });
+      // Never hand the reset token to the unauthenticated caller in
+      // production (account takeover); it is only echoed back outside
+      // production for local/demo use, matching registration above.
+      return ok(res, {
+        message: 'If the account exists, a reset token has been issued.',
+        resetToken: env.NODE_ENV === 'production' ? undefined : rawToken,
+      });
     }
     return ok(res, { message: 'If the account exists, a reset token has been issued.' });
   }),

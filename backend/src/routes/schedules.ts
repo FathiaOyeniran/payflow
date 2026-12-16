@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Category, Frequency } from '@prisma/client';
 import { prisma } from '../db';
 import { asyncRoute, created, ok, paginate, paginationFrom } from '../http';
-import { requireAuth } from '../auth/middleware';
+import { requireAuth, requireRole } from '../auth/middleware';
 import { toMinor } from '../lib/money';
 import {
   cancelSchedule,
@@ -109,8 +109,11 @@ schedulesRouter.post('/:id/resume', asyncRoute(async (req, res) => ok(res, await
 schedulesRouter.delete('/:id', asyncRoute(async (req, res) => ok(res, await cancelSchedule(req.params.id, req.user!.id))));
 schedulesRouter.get('/:id/history', asyncRoute(async (req, res) => ok(res, await scheduleHistory(req.params.id, req.user!.id))));
 
+// Manually triggering the global scheduler is an admin/dev operation
+// (the worker runs it automatically; /api/dev/trigger is the dev route).
 schedulesRouter.post(
   '/run-due',
+  requireRole('ADMIN'),
   asyncRoute(async (_req, res) => {
     const result = await runSchedulerOnce();
     return ok(res, result);

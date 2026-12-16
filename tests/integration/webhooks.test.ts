@@ -82,4 +82,34 @@ describe('webhook idempotency', () => {
       .send(raw);
     expect(invalid.status).toBe(401);
   });
+
+  it('does not let an invalid signature poison the event ID for the legitimate delivery', async () => {
+    const payment = await settledPayment();
+    const app = await createApp();
+    const raw = JSON.stringify({
+      id: `evt-poison-${payment.reference}`,
+      event: 'charge.success',
+      data: { reference: payment.reference, status: 'success', amount: Number(payment.total) },
+    });
+    const signature = crypto.createHmac('sha512', env.WEBHOOK_SECRET_PAYSTACK).update(raw).digest('hex');
+
+    const invalid = await request(app)
+      .post('/api/webhooks/paystack')
+      .set('Content-Type', 'application/json')
+      .set('x-paystack-signature', 'bad-signature')
+      .send(raw);
+    expect(invalid.status).toBe(401);
+    // Nothing was stored for the invalid attempt.
+    expect(await prisma.webhookEvent.count({ where: { eventId: `evt-poison-${payment.reference}` } })).toBe(0);
+
+    const legitimate = await request(app)
+      .post('/api/webhooks/paystack')
+      .set('Content-Type', 'application/json')
+      .set('x-paystack-signature', signature)
+      .send(raw);
+    expect(legitimate.status).toBe(200);
+    expect(legitimate.body.data).toMatchObject({ processed: true, duplicate: false, paymentId: payment.id });
+    expect(await prisma.webhookEvent.count({ where: { eventId: `evt-poison-${payment.reference}` } })).toBe(1);
+    expect(await assertLedgerBalanced()).toEqual({ balanced: true, discrepancies: [] });
+  });
 });
