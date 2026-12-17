@@ -66,11 +66,21 @@ If the embedded database reports a stale shared-memory block after an unclean sh
 ## Quick start (Docker)
 
 ```bash
+cp .env.example .env   # required: compose reads .env (see warning below)
 docker compose up -d --build
 docker compose exec api npm run seed
 ```
 
 Open <http://localhost:4000>. The API serves the built SPA and all `/api/*` routes.
+
+> **Warning:** `.env.example` contains placeholder secrets. Before any real
+> (non-demo) use, replace `JWT_SECRET` with a long random value and change
+> `WEBHOOK_SECRET_PAYSTACK` / `WEBHOOK_SECRET_FLUTTERWAVE` too — anyone who
+> knows the placeholder `JWT_SECRET` can forge login tokens. Compose
+> overrides `DATABASE_URL`/`REDIS_URL` to the container hostnames and enables
+> BullMQ (`USE_BULLMQ=true`) against the bundled Redis; if Redis becomes
+> unreachable the API falls back to the database-backed scheduler instead of
+> crashing.
 
 ## Demo accounts
 
