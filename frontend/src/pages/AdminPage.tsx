@@ -237,7 +237,7 @@ export function AdminPage() {
             <StatCard label="Users" value={dashboard.totalUsers} hint={`${dashboard.activeUsers} active`} icon={Users} tone="brand" />
             <StatCard label="Payments" value={dashboard.totalTransactions} hint={`${dashboard.pendingTransactions} pending`} icon={Activity} tone="violet" />
             <StatCard label="Wallet balances" value={formatMoney(dashboard.totalWalletBalance)} hint={`${formatMoney(dashboard.reservedBalance)} reserved`} icon={CircleDollarSign} tone="emerald" />
-            <StatCard label="Schedules" value={dashboard.activeSchedules} hint={`${dashboard.bulkBatches} bulk batches`} icon={ShieldCheck} tone="brand" />
+            <StatCard label="Schedules" value={dashboard.activeSchedules} hint={`${dashboard.bulkBatches} bulk ${dashboard.bulkBatches === 1 ? 'batch' : 'batches'}`} icon={ShieldCheck} tone="brand" />
           </>
         )}
       </div>

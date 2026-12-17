@@ -338,8 +338,13 @@ export function BulkPage() {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [selected, setSelected] = React.useState<string | null>(null);
 
+  // The API requires business membership (admins exempt); don't fire a
+  // request we know will 403 for restricted users.
+  const canViewBatches = Boolean(user?.business) || user?.role === 'ADMIN';
+
   const query = useQuery({
     queryKey: ['bulk', 'list', page],
+    enabled: canViewBatches,
     queryFn: async () => {
       const response = await api.get<BulkBatch[]>(`/bulk-payments?page=${page}&pageSize=10`);
       return { items: response.data, meta: response.meta };
@@ -377,21 +382,22 @@ export function BulkPage() {
         }
       />
 
-      {!user?.business ? (
+      {!canViewBatches ? (
         <Alert tone="info" title="Business membership required" className="mb-5">
           You are signed in without a business workspace. Use <span className="font-semibold">business@demo.spp.local</span> to
           create batches or <span className="font-semibold">approver@demo.spp.local</span> to review them. Admins can view all
           batches.
         </Alert>
-      ) : (
+      ) : user?.business ? (
         <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
           <Building2 className="h-4 w-4 text-brand-600" />
           <span className="font-semibold text-slate-800">{user.business.name}</span>
           <Badge tone="brand">{titleCase(user.business.role)}</Badge>
           <span className="text-xs text-slate-400">Maker-checker workspace</span>
         </div>
-      )}
+      ) : null}
 
+      {canViewBatches ? (
       <div className="mb-5 grid gap-4 sm:grid-cols-3">
         <Card className="p-4">
           <p className="text-xs font-medium text-slate-500">Batches</p>
@@ -406,6 +412,7 @@ export function BulkPage() {
           <p className="mt-1 text-xl font-bold text-slate-900">{formatMoney(totalValue)}</p>
         </Card>
       </div>
+      ) : null}
 
       <Card>
         <CardHeader>
@@ -415,10 +422,16 @@ export function BulkPage() {
           </div>
         </CardHeader>
         <CardContent className="pt-0">
-          {query.isLoading ? (
+          {!canViewBatches ? (
+            <EmptyState
+              title="Bulk payments need a business workspace"
+              description="Sign in with a business or approver account to create and review payroll batches."
+              icon={Building2}
+            />
+          ) : query.isLoading ? (
             <TableSkeleton rows={5} cols={5} />
           ) : query.isError ? (
-            <ErrorState message="Batches could not be loaded. Business membership may be required." onRetry={() => query.refetch()} />
+            <ErrorState message="Batches could not be loaded. Please try again." onRetry={() => query.refetch()} />
           ) : batches.length === 0 ? (
             <EmptyState
               title="No batches yet"

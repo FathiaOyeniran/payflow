@@ -287,7 +287,7 @@ async function main() {
       },
     });
   }
-  await prisma.installmentPlan.update({ where: { id: plan.id }, data: { paidCount: 1 } });
+  // paidCount stays 0: all six installments are future-dated and unpaid.
 
   // A pending payroll batch for the approver demo.
   const batch = await prisma.bulkPaymentBatch.create({
@@ -332,6 +332,21 @@ async function main() {
     message: 'December payroll is waiting for your approval.',
     data: { batchId: batch.id },
   });
+  // Seeding fires real notifications (one per schedule/transfer), which
+  // would leave demo accounts with a 9+ unread badge. Mark seeded ones
+  // read, keeping the approver's actionable approval request and the
+  // payer's two most recent notifications unread for demo realism.
+  const payerNotifications = await prisma.notification.findMany({
+    where: { userId: payer.id },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true },
+  });
+  const keepUnread = payerNotifications.slice(0, 2).map((notification) => notification.id);
+  await prisma.notification.updateMany({
+    where: { id: { notIn: keepUnread }, userId: { not: approver.id } },
+    data: { readAt: now },
+  });
+
   await logExecution('INFO', 'Demo seed completed', { users: 5, simulated: true });
   console.log('Seed complete. Demo accounts:');
   console.log('  payer@demo.spp.local / business@demo.spp.local / payee@demo.spp.local / approver@demo.spp.local / admin@demo.spp.local');
