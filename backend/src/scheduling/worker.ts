@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
-import type { Payment, ScheduleOccurrence, PaymentSchedule } from '@prisma/client';
+import type { Payment, Prisma, ScheduleOccurrence, PaymentSchedule } from '@prisma/client';
+import type { Queue, Worker as BullWorker } from 'bullmq';
+import type IORedis from 'ioredis';
 import { prisma } from '../db';
 import { clock } from '../clock';
 import { env } from '../config';
@@ -246,35 +248,172 @@ export async function runSchedulerOnce(): Promise<{ claimed: number; skipped: bo
 }
 
 let timer: NodeJS.Timeout | null = null;
+let queue: Queue | null = null;
+let bullWorker: BullWorker | null = null;
+let connections: IORedis[] = [];
+let activeDriver: 'bullmq' | 'polling' | null = null;
+let stopping = false;
 
-export async function startWorker(): Promise<void> {
-  if (env.USE_BULLMQ === 'true') {
-    try {
-      const { Queue, Worker: BullWorker } = await import('bullmq');
-      const IORedis = (await import('ioredis')).default;
-      const connection = new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null, lazyConnect: true });
-      const queue = new Queue('scheduler-tick', { connection });
-      new BullWorker(
-        'scheduler-tick',
-        async () => {
-          await runSchedulerOnce();
-        },
-        { connection, concurrency: 1 },
-      );
-      await queue.add('tick', {}, { repeat: { every: env.WORKER_POLL_MS } });
-      await logExecution('INFO', 'BullMQ scheduler adapter started', { redis: env.REDIS_URL }, workerId);
-    } catch (error) {
-      await logExecution('WARN', 'BullMQ unavailable, using database-backed scheduler', { error: String(error) }, workerId);
-    }
+export interface StartWorkerOptions {
+  /** Defaults to env.USE_BULLMQ === 'true'. */
+  useBullmq?: boolean;
+  /** Defaults to env.REDIS_URL. */
+  redisUrl?: string;
+  /** Defaults to env.WORKER_POLL_MS. */
+  pollMs?: number;
+  /** How long to wait for Redis at startup before falling back. Default 3000. */
+  connectTimeoutMs?: number;
+}
+
+/** logExecution writes to the DB; a logging failure must never crash startup. */
+async function safeLog(level: 'INFO' | 'WARN', message: string, data: Prisma.InputJsonObject) {
+  console.log(`[scheduler] ${message}`, data);
+  try {
+    await logExecution(level, message, data, workerId);
+  } catch (error) {
+    console.error('[scheduler] failed to record execution log', error);
   }
+}
+
+function startPoller(pollMs: number) {
+  if (timer) return;
   timer = setInterval(() => {
     void runSchedulerOnce().catch((error) => console.error('[scheduler]', error));
-  }, env.WORKER_POLL_MS);
+  }, pollMs);
   timer.unref?.();
-  await logExecution('INFO', 'Database-backed scheduler started', { pollMs: env.WORKER_POLL_MS }, workerId);
+}
+
+function stopPoller() {
+  if (timer) clearInterval(timer);
+  timer = null;
+}
+
+async function closeBullMq() {
+  const workerToClose = bullWorker;
+  const queueToClose = queue;
+  const connectionsToClose = connections;
+  bullWorker = null;
+  queue = null;
+  connections = [];
+  // Close in dependency order; never let cleanup throw.
+  await workerToClose?.close().catch(() => undefined);
+  await queueToClose?.close().catch(() => undefined);
+  for (const connection of connectionsToClose) {
+    // disconnect() is immediate; quit() would wait on a dead Redis.
+    connection.disconnect();
+  }
+}
+
+/**
+ * Try to start the BullMQ driver. Returns true only once Redis is reachable,
+ * the queue/worker are ready, and the repeatable tick is registered.
+ * Any failure cleans up after itself and returns false so the caller can
+ * fall back to the database-backed poller. Redis errors are handled on
+ * every connection/queue/worker so they can never crash the process
+ * (an unhandled ioredis 'error' event previously took the API down).
+ */
+async function tryStartBullMq(redisUrl: string, pollMs: number, connectTimeoutMs: number): Promise<boolean> {
+  try {
+    const { Queue: BullQueue, Worker: BullWorkerCtor } = await import('bullmq');
+    const IORedisCtor = (await import('ioredis')).default;
+    // BullMQ requires separate connections for Queue and Worker (the worker
+    // issues blocking commands), maxRetriesPerRequest: null, and no ready
+    // check. lazyConnect lets us attach error handlers before connecting.
+    const options = {
+      maxRetriesPerRequest: null,
+      enableReadyCheck: false,
+      lazyConnect: true,
+      connectTimeout: connectTimeoutMs,
+      retryStrategy: (times: number) => Math.min(times * 200, 2000),
+    } as const;
+    const queueConnection = new IORedisCtor(redisUrl, options);
+    const workerConnection = new IORedisCtor(redisUrl, options);
+    connections = [queueConnection, workerConnection];
+    for (const [label, connection] of [
+      ['queue', queueConnection],
+      ['worker', workerConnection],
+    ] as const) {
+      connection.on('error', (error) => {
+        console.error(`[scheduler] Redis ${label} connection error`, error);
+        // If Redis drops after a successful start, keep schedules moving
+        // with the poller until the connection is ready again.
+        if (!stopping && activeDriver === 'bullmq') startPoller(pollMs);
+      });
+      connection.on('ready', () => {
+        if (!stopping && activeDriver === 'bullmq') stopPoller();
+      });
+    }
+
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        Promise.all([queueConnection.connect(), workerConnection.connect()]),
+        new Promise<never>((_resolve, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error(`Redis connection timed out after ${connectTimeoutMs}ms`)),
+            connectTimeoutMs,
+          );
+          timeout.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+
+    queue = new BullQueue('scheduler-tick', { connection: queueConnection });
+    queue.on('error', (error) => console.error('[scheduler] BullMQ queue error', error));
+    bullWorker = new BullWorkerCtor(
+      'scheduler-tick',
+      async () => {
+        await runSchedulerOnce();
+      },
+      { connection: workerConnection, concurrency: 1 },
+    );
+    bullWorker.on('error', (error) => console.error('[scheduler] BullMQ worker error', error));
+    bullWorker.on('failed', (_job, error) => console.error('[scheduler] BullMQ tick failed', error));
+
+    await queue.waitUntilReady();
+    await bullWorker.waitUntilReady();
+    // Replace any repeatable tick left by a previous run (e.g. with a
+    // different interval) so exactly one repeatable job exists.
+    for (const job of await queue.getRepeatableJobs()) {
+      await queue.removeRepeatableByKey(job.key);
+    }
+    await queue.add('tick', {}, { repeat: { every: pollMs } });
+    return true;
+  } catch (error) {
+    await safeLog('WARN', 'BullMQ unavailable, using database-backed scheduler', { error: String(error) });
+    await closeBullMq();
+    return false;
+  }
+}
+
+export async function startWorker(options: StartWorkerOptions = {}): Promise<{ driver: 'bullmq' | 'polling' }> {
+  if (activeDriver) return { driver: activeDriver };
+  stopping = false;
+  const useBullmq = options.useBullmq ?? env.USE_BULLMQ === 'true';
+  const pollMs = options.pollMs ?? env.WORKER_POLL_MS;
+
+  if (useBullmq) {
+    const started = await tryStartBullMq(options.redisUrl ?? env.REDIS_URL, pollMs, options.connectTimeoutMs ?? 3000);
+    if (started) {
+      // BullMQ is the only scheduler driver; the poller stays off unless
+      // Redis drops later (see the connection error handler above).
+      activeDriver = 'bullmq';
+      await safeLog('INFO', 'BullMQ scheduler adapter started', { redis: options.redisUrl ?? env.REDIS_URL });
+      return { driver: activeDriver };
+    }
+  }
+
+  startPoller(pollMs);
+  activeDriver = 'polling';
+  await safeLog('INFO', 'Database-backed scheduler started', { pollMs });
+  return { driver: activeDriver };
 }
 
 export async function stopWorker(): Promise<void> {
-  if (timer) clearInterval(timer);
-  timer = null;
+  stopping = true;
+  stopPoller();
+  await closeBullMq();
+  activeDriver = null;
 }
